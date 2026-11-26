@@ -75,3 +75,18 @@ td.name { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
   background: #fff; color: var(--ink2); cursor: pointer; }
 .examples button:disabled { opacity: 0.5; }
 .ask .event { margin-bottom: 10px; }
+
+/* Insights panel */
+.insights { margin-bottom: 12px; }
+.insights-head { display: flex; justify-content: space-between; align-items: center; }
+.insights button { font: inherit; font-size: 12.5px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px;
+  background: #fff; color: var(--ink2); cursor: pointer; }
+.insights button.primary { background: var(--blue); color: #fff; border-color: var(--blue); }
+.insights button:disabled { opacity: 0.6; cursor: default; }
+.insight-list { list-style: none; margin: 6px 0; padding: 0; display: grid; gap: 6px; }
+.insight-list li { padding-left: 20px; position: relative; }
+.insight-list .mark { position: absolute; left: 0; top: 1px; font-size: 11px; }
+.insight-list .good .mark { color: #2f9e44; } .insight-list .watch .mark { color: var(--orange); } .insight-list .info .mark { color: var(--blue); }
+.insights details { margin-top: 6px; font-size: 12.5px; color: var(--ink2); }
+.insights summary { cursor: pointer; color: var(--blue); }
+.insights pre { white-space: pre-wrap; word-break: break-word; background: #f3f3f0; border-radius: 6px; padding: 8px 10px; font-size: 11.5px; }

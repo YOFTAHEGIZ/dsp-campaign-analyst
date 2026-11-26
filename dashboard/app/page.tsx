@@ -4,6 +4,9 @@ import Shell, { Kpi, NoData, NoDatabase } from "@/components/Shell";
 import { filterQuery } from "@/lib/url";
 import { Bars, Line, Pacing } from "@/components/charts";
 import { hasDatabase } from "@/lib/db";
+import InsightsPanel from "@/components/InsightsPanel";
+import { aiReady } from "@/lib/ai";
+import { getInsights } from "@/lib/insights";
 import {
   getAdvertisers, getByAdvertiser, getDaily, getDays, getHourly, getLastLoad, getStatus, parseFilters,
 } from "@/lib/data";
@@ -19,8 +22,8 @@ export default async function Performance({ searchParams }: { searchParams: Prom
   const [sp, advertisers, days, lastLoad, status] = await Promise.all([
     searchParams, getAdvertisers(), getDays(), getLastLoad(), getStatus()]);
   const filters = parseFilters(sp, advertisers, days);
-  const [daily, hourly, compare] = await Promise.all([
-    getDaily(filters), getHourly(filters), getByAdvertiser(filters)]);
+  const [daily, hourly, compare, insights] = await Promise.all([
+    getDaily(filters), getHourly(filters), getByAdvertiser(filters), getInsights(filters)]);
 
   const shell = { advertisers, days, filters, lastLoad, status };
   if (!daily.length) return <Shell tab="performance" {...shell}><NoData /></Shell>;
@@ -82,6 +85,9 @@ export default async function Performance({ searchParams }: { searchParams: Prom
              note={t.converted ? "spend per converted impression" : "no conversions"} />
         <Kpi label="Win rate" value={fmtPct(ratio(t.wins, t.bids), 1)} note={`${fmtInt(t.bids)} bids`} />
       </section>
+
+      <InsightsPanel key={`${filters.advertiser}-${filters.from}-${filters.to}`} initial={insights} ready={aiReady}
+                     advertiser={filters.advertiser} from={filters.from} to={filters.to} />
 
       <section className="grid2">
         <div className="card">
