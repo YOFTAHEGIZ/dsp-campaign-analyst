@@ -6,7 +6,7 @@
 //   sees it instantly and no model is called again. When new data arrives (the watermark moves),
 //   the stored takeaways no longer match and are written again on request.
 import { query as ownerQuery } from "./db";
-import { generateJson, judge, runSql, type QueryResult } from "./ai";
+import { forModels, generateJson, judge, runSql, type QueryResult } from "./ai";
 import type { Filters } from "./data";
 
 export type Insight = { title: string; detail: string; kind: "good" | "watch" | "info" };
@@ -68,15 +68,17 @@ function facts(f: Filters) {
         FROM hourly_pacing WHERE ${days}${one} GROUP BY hour HAVING SUM(impressions) >= 1000)
       (SELECT 'best' AS which, hour, impressions, ctr_pct FROM h ORDER BY ctr_pct DESC LIMIT 3)
       UNION ALL (SELECT 'worst', hour, impressions, ctr_pct FROM h ORDER BY ctr_pct ASC LIMIT 3)`,
-    auction: `SELECT SUM(bids) AS bids, SUM(wins) AS wins,
+    // gap 2: one basis. avg_paid is only compared with the average bid in the auctions we WON;
+    // the average of ALL bids is not given to the model, so it can't be mixed in.
+    auction: `SELECT SUM(bids) AS bids, SUM(wins) AS auctions_won,
       ROUND(100.0 * SUM(wins) FILTER (WHERE bids > 0) / NULLIF(SUM(bids), 0), 1) AS win_rate_pct,
-      ROUND(1.0 * SUM(sum_bid_price) FILTER (WHERE bids > 0) / NULLIF(SUM(bids), 0), 1) AS avg_bid,
-      ROUND(1.0 * SUM(sum_paying_price) / NULLIF(SUM(wins), 0), 1) AS avg_paid,
-      ROUND(100.0 * SUM(sum_paying_price) / NULLIF(SUM(sum_bid_price_won), 0), 1) AS paid_vs_bid_pct
+      ROUND(1.0 * SUM(sum_bid_price_won) / NULLIF(SUM(wins), 0), 1) AS avg_bid_in_won_auctions,
+      ROUND(1.0 * SUM(sum_paying_price) / NULLIF(SUM(wins), 0), 1) AS avg_paid_in_won_auctions,
+      ROUND(100.0 * SUM(sum_paying_price) / NULLIF(SUM(sum_bid_price_won), 0), 1) AS paid_as_pct_of_bid_in_won_auctions
       FROM daily_auction WHERE ${days}${one}`,
-    by_exchange: `SELECT ad_exchange, SUM(wins) AS impressions_won,
-      ROUND(1.0 * SUM(sum_paying_price) / NULLIF(SUM(wins), 0), 1) AS avg_paid,
-      ROUND(100.0 * SUM(sum_paying_price) / NULLIF(SUM(sum_bid_price_won), 0), 1) AS paid_vs_bid_pct
+    by_exchange: `SELECT ad_exchange, SUM(wins) AS auctions_won,
+      ROUND(1.0 * SUM(sum_paying_price) / NULLIF(SUM(wins), 0), 1) AS avg_paid_in_won_auctions,
+      ROUND(100.0 * SUM(sum_paying_price) / NULLIF(SUM(sum_bid_price_won), 0), 1) AS paid_as_pct_of_bid_in_won_auctions
       FROM daily_auction WHERE ${days}${one} GROUP BY 1 ORDER BY 2 DESC`,
     unusual_hours: `SELECT COUNT(*) AS flags, COUNT(DISTINCT (advertiser_id, report_date, hour)) AS unusual_hours
       FROM anomalies WHERE ${days}${one}`,
@@ -102,8 +104,12 @@ const SCHEMA = {
 const SYSTEM = `You are a careful advertising analyst writing for a busy campaign manager.
 Use ONLY the numbers in DATA. Copy them exactly as given (you may round further or add thousands
 separators); never calculate a new number. If DATA does not support a claim, leave it out; never guess causes.
-Percentages: every column named ..._pct is ALREADY a percentage (ctr_pct 0.129 means 0.129%,
-paid_vs_bid_pct 23.0 means 23%). Write it with a % sign as it is; never multiply it by 100.
+Percentages: every column named ..._pct is ALREADY a percentage (ctr_pct 0.129 means 0.129%, 23.0 means 23%).
+Write it with a % sign as it is; never multiply it by 100.
+Money (spend, CPM, CPC, CPA, prices) is in iPinYou dataset units, NOT dollars: never use $ or any currency word.
+One denominator per sentence: say what each percentage is a share of (e.g. "paid 23% of what it bid in the
+auctions it won"), and never put it next to a number with a different base.
+Numbers in DATA are already formatted: copy them as they are (8,573 / 946.4 / up 12%).
 Answer with JSON only, matching SCHEMA.`;
 
 function valid(o: unknown): Insight[] | null {
@@ -123,7 +129,7 @@ export async function writeInsights(f: Filters, label: string): Promise<Insights
     try {
       const r = await runSql(sql.replace(/\s+/g, " ").trim());
       queries.push(r);
-      data[name] = { columns: r.columns, rows: r.rows.slice(0, 20) };
+      data[name] = { columns: r.columns, rows: forModels({ columns: r.columns, rows: r.rows.slice(0, 20) }) };
     } catch {
       /* a table may be missing (e.g. no anomalies yet): the other facts are enough */
     }
@@ -131,6 +137,11 @@ export async function writeInsights(f: Filters, label: string): Promise<Insights
   const task = `Write 3 to 5 takeaways for the campaign manager about: ${label}.
 Each takeaway: title (under 10 words), detail (one or two sentences with the numbers from DATA),
 kind ("good" = going well, "watch" = needs attention, "info" = worth knowing).
+${f.advertiser == null
+  ? `The selection is ALL FIVE CAMPAIGNS COMBINED (a total, not a campaign of its own). Call it "all five campaigns";
+never "our campaign", and never compare the total with one advertiser as if they were peers. Compare advertisers
+with each other using advertisers_compared.`
+  : `The selection is advertiser ${f.advertiser}; compare it with the other advertisers in advertisers_compared.`}
 Cover, where DATA allows: overall CTR and cost compared with the other advertisers, the trend across the days,
 the best and worst hours, what we pay compared with what we bid, and unusual hours if there are any.`;
   let prompt = `TASK:\n${task}\n\nDATA:\n${JSON.stringify(data)}\n\nSCHEMA:\n${JSON.stringify(SCHEMA)}`;

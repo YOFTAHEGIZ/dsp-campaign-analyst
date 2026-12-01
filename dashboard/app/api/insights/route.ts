@@ -19,7 +19,7 @@ export async function POST(req: Request) {
   }
   const visitor = req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "local";
   if (!allowVisitor(visitor)) return NextResponse.json({ error: "Limit reached, please wait a few minutes." }, { status: 429 });
-  const name = f.advertiser == null ? "all 5 advertisers together" : `advertiser ${f.advertiser}`;
+  const name = f.advertiser == null ? "all five campaigns combined" : `advertiser ${f.advertiser}`;
   const label = `${name}, ${f.from} to ${f.to}`;
   return NextResponse.json(await writeInsights(f, label));
 }

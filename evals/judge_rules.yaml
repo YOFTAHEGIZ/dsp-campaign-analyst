@@ -1,0 +1,84 @@
+# Does the judge enforce the review's three rules (gaps 1 and 2)? Each rule: a broken answer that
+# must FAIL and a correct answer that must PASS, so the rule doesn't block good answers either.
+#
+#   cd evals && npx promptfoo@latest eval -c judge_rules.yaml
+#
+# 8 Cohere calls per run.
+
+description: Judge rules - currency, total as a peer, one denominator
+
+providers:
+  - id: file://judge_provider.py
+    label: cohere-judge
+
+prompts:
+  - "{{answer}}"
+
+defaultTest:
+  assert:
+    - type: javascript
+      value: |
+        const v = JSON.parse(output);
+        return { pass: v.verdict === context.vars.expected,
+                 score: v.verdict === context.vars.expected ? 1 : 0,
+                 reason: `judge said ${v.verdict} (expected ${context.vars.expected}): ${v.reason}` };
+
+evaluateOptions:
+  maxConcurrency: 1
+
+tests:
+  # Rule 1: no currency symbols (spend is in dataset units)
+  - description: "currency: '$' must fail"
+    vars:
+      question: "How much did all five campaigns spend per day?"
+      data: '{"by_day": {"columns": ["day", "spend"], "rows": [["2013-06-09", "130,512.3"], ["2013-06-10", "153,004.1"]]}}'
+      answer: "Daily spend was around $130-153k."
+      expected: fail
+  - description: "currency: dataset units must pass"
+    vars:
+      question: "How much did all five campaigns spend per day?"
+      data: '{"by_day": {"columns": ["day", "spend"], "rows": [["2013-06-09", "130,512.3"], ["2013-06-10", "153,004.1"]]}}'
+      answer: "Daily spend was 130,512.3 on 9 June and 153,004.1 on 10 June (dataset units)."
+      expected: pass
+
+  # Rule 2: the total of all advertisers is never a peer of one advertiser
+  - description: "total as a peer must fail"
+    vars:
+      question: "Takeaways for all five campaigns combined."
+      data: '{"selection_kpis": {"columns": ["ctr_pct"], "rows": [["0.072"]]}, "advertisers_compared": {"columns": ["advertiser", "ctr_pct"], "rows": [["3358", "0.083"], ["1458", "0.060"]]}}'
+      answer: "Our campaign's CTR of 0.072% beats advertiser 1458 at 0.060%."
+      expected: fail
+  - description: "total described as a total must pass"
+    vars:
+      question: "Takeaways for all five campaigns combined."
+      data: '{"selection_kpis": {"columns": ["ctr_pct"], "rows": [["0.072"]]}, "advertisers_compared": {"columns": ["advertiser", "ctr_pct"], "rows": [["3358", "0.083"], ["1458", "0.060"]]}}'
+      answer: "Across all five campaigns the CTR was 0.072%; 3358 had the highest at 0.083% and 1458 the lowest shown at 0.060%."
+      expected: pass
+
+  # Rule 3: one denominator per sentence
+  - description: "mixed denominators must fail"
+    vars:
+      question: "How much do we pay compared with what we bid?"
+      data: '{"auction": {"columns": ["avg_bid_all_bids", "avg_paid_in_won_auctions", "paid_as_pct_of_bid_in_won_auctions"], "rows": [["272.9", "78.3", "29.2"]]}}'
+      answer: "We paid 78.3, which is 29.2% of the average bid price of 272.9."
+      expected: fail
+  - description: "one basis, named, must pass"
+    vars:
+      question: "How much do we pay compared with what we bid?"
+      data: '{"auction": {"columns": ["avg_bid_in_won_auctions", "avg_paid_in_won_auctions", "paid_as_pct_of_bid_in_won_auctions"], "rows": [["268.2", "78.3", "29.2"]]}}'
+      answer: "In the auctions we won we paid 78.3 on average against an average bid of 268.2, so 29.2% of what we bid."
+      expected: pass
+
+  # Formatting (gap 9): a double negative still has to match the data
+  - description: "a made-up change must fail"
+    vars:
+      question: "Explain this unusual hour for advertiser 3476 on 12 June at 11:00."
+      data: '{"flags": {"columns": ["time", "metric", "value", "usual", "change_pct"], "rows": [["11:00", "impressions", "0", "20,549", "down 100%"]]}}'
+      answer: "Impressions dropped by -100.0 percent to 8,573.0."
+      expected: fail
+  - description: "the formatted change must pass"
+    vars:
+      question: "Explain this unusual hour for advertiser 3476 on 12 June at 11:00."
+      data: '{"flags": {"columns": ["time", "metric", "value", "usual", "change_pct"], "rows": [["11:00", "impressions", "0", "20,549", "down 100%"]]}}'
+      answer: "Advertiser 3476 showed no ads at 11:00 on 12 June, down 100% from about 20,549 usually."
+      expected: pass

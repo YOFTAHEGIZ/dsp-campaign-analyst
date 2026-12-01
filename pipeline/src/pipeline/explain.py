@@ -1,5 +1,5 @@
 """
-Explain the unusual hours for the "What changed" tab.
+Explain the unusual hours for the "What changed" tab (week 3, step 4).
 
     python pipeline/src/pipeline/explain.py              explain new or changed events (at most 20)
     python pipeline/src/pipeline/explain.py --max 5      at most 5 this run
@@ -52,7 +52,8 @@ Write for a busy manager, in plain words:
 - headline: one sentence, under 25 words, saying what changed and by how much, e.g.
   "Advertiser 3476 showed no ads from 11:00 on 12 June, against about 20,549 an hour usually."
   Write times as 11:00 (never "hour 11"), the date as {day_label}, and metrics as impressions, spend,
-  CPM and CTR. Use the numbers exactly as they appear in DATA (value, usual, change_pct).
+  CPM and CTR. Use the numbers exactly as they appear in DATA (value, usual, change_pct): they are already
+  formatted (8,573 / down 100%). Spend and CPM are dataset units, never dollars.
 - drivers: 1 to 3 short points on what the data shows behind it: which metrics moved, whether the
   whole day moved or only these hours, the last hour with ads, and which ad exchanges changed most
   that day. Only state what DATA shows. If DATA does not show a cause, say what changed, not why.

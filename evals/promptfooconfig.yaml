@@ -1,0 +1,33 @@
+# Promptfoo test suite for "Ask the data" (week 3).
+#
+# 1. Start the dashboard:          cd dashboard && npm run dev
+# 2. Make the tests from Neon:     python scripts/make_eval_tests.py
+# 3. Run them (from evals/):       cd evals && npx promptfoo@latest eval
+# 4. See the results:              npx promptfoo@latest view
+#
+# It calls the real endpoint, so the full chain is tested: agent -> guardrails -> SQL -> judge.
+# About 28 questions x (3-6 model calls): run it by hand, not on every push (free-tier limits).
+
+description: Ask the data - every number must match the SQL result
+
+providers:
+  - id: http
+    label: ask-the-data
+    config:
+      url: http://localhost:3000/api/ask
+      method: POST
+      headers:
+        Content-Type: application/json
+      body:
+        question: "{{question}}"
+      # keep the whole JSON (answer, status, queries) so check.js can read the SQL results too
+      transformResponse: "JSON.stringify(json)"
+
+prompts:
+  - "{{question}}"
+
+tests: file://tests.yaml
+
+evaluateOptions:
+  maxConcurrency: 1   # one question at a time: free-tier rate limits
+  delay: 2000         # milliseconds between questions

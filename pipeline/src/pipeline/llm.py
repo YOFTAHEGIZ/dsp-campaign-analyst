@@ -28,6 +28,7 @@ Test it with:  python scripts/check_ai.py
 
 import json
 import os
+import re
 import time
 import uuid
 from datetime import date, datetime
@@ -297,16 +298,49 @@ Rules:
 - Use ONLY the numbers and facts in DATA. Never use outside knowledge about these advertisers.
 - Every number you write must appear in DATA. You may round it and add thousands separators, but never
   calculate a new number (no sums, differences or ratios of your own).
-- Percentages: a column named ..._pct is already a percentage (23.0 -> 23%), never multiply it by 100.
-  Only a fraction between 0 and 1 becomes a percentage (0.0723 -> 7.23%).
+- Percentages: a column whose name ends in _pct is ALREADY in percent, even below 1 (ctr_pct 0.072 = 0.072%,
+  23.0 = 23%): never multiply it by 100. Only a share in a column without _pct becomes a percentage (0.0723 -> 7.23%).
 - If DATA does not support a claim, leave the claim out. Never guess causes; say "the data shows" only
   what DATA shows.
+- Write numbers as they appear in DATA (already formatted: 8,573 / 946.4 / down 100%). Write decreases as
+  "fell 100%" or "down 100%", never "dropped by -100%".
+- Money columns (spend, CPM, CPC, CPA, prices) are iPinYou dataset units, NOT dollars: never use $, EUR,
+  "dollars" or any currency word or symbol.
+- When DATA covers all advertisers together, that total is not an advertiser: never call it "our campaign"
+  or compare it with an advertiser as if it were a peer. Call it "all five campaigns combined".
+- One denominator per sentence: never put a percentage next to a number that has a different base
+  (e.g. a share of bids WON next to the average of ALL bids). Say what each number is a share of.
 - Plain language, short sentences.
 - Answer with JSON only, matching SCHEMA exactly."""
 
 
+def fmt_cell(v, column=""):
+    """How a number is shown to the models (gap 9): whole numbers for counts with thousands
+    separators, no trailing .0, and changes as "up 112%" / "down 100%" (no double negatives)."""
+    if isinstance(v, bool) or not isinstance(v, (int, float, Decimal)):
+        return v
+    x = float(v)
+    if column.endswith("change_pct"):
+        return f"{'up' if x > 0 else 'down' if x < 0 else 'no change,'} {abs(x):,.0f}%"
+    if x == int(x):
+        return f"{int(x):,}"
+    text = f"{x:,.4f}".rstrip("0")
+    return text
+
+
+def for_models(data):
+    """The same formatted copy of the query results goes to the writer and to the judge."""
+    out = {}
+    for name, r in data.items():
+        if isinstance(r, dict) and "columns" in r and "rows" in r:
+            out[name] = {**r, "rows": [[fmt_cell(v, c) for v, c in zip(row, r["columns"])] for row in r["rows"]]}
+        else:
+            out[name] = r
+    return out
+
+
 def _data_block(data):
-    return json.dumps(data, ensure_ascii=False, default=str)
+    return json.dumps(for_models(data), ensure_ascii=False, default=str)
 
 
 def generate(task, data, schema, *, run_id, purpose, attempt=1, feedback=None):
@@ -343,19 +377,60 @@ JUDGE_RULES = """You are a strict fact checker for an advertising dashboard.
 You get DATA (database query results) and an ANSWER written from it. Check the ANSWER claim by claim.
 Return "fail" if ANY of these is true:
 - a number in the ANSWER does not appear in DATA (rounding a DATA value is allowed);
-- a percentage in the ANSWER is not the DATA value: a column named ..._pct is already a percentage
-  (23.0 -> 23%; 2,300% is WRONG); only a fraction between 0 and 1 may be multiplied by 100 (0.0723 -> 7.23%);
+- a percentage in the ANSWER is not the DATA value. A column whose name ends in _pct is ALREADY in percent,
+  even when the value is below 1: ctr_pct 0.072 means 0.072% (writing 7.2% is WRONG), 23.0 means 23%
+  (2,300% is WRONG). Only a column WITHOUT _pct that holds a share may be multiplied by 100 (0.0723 -> 7.23%);
 - a share or rate (CTR, win rate, share of the bid) in the ANSWER is above 100%;
 - a comparison, ranking, direction (up/down, highest/lowest) or trend is not supported by DATA;
 - the ANSWER names an advertiser, day, hour, exchange or segment that is not in DATA;
-- the ANSWER states a cause that DATA does not show.
+- the ANSWER states a cause that DATA does not show;
+- the ANSWER uses a currency symbol or word ($, EUR, dollars...): money here is in dataset units, not a currency;
+- the ANSWER treats a total of all advertisers as a peer of one advertiser ("our campaign beats 1458") or calls
+  the total "our campaign";
+- one sentence mixes denominators: a percentage placed next to a number with a different base (e.g. "29.2% of
+  the average bid of 272.9" when 29.2% is a share of bids WON and 272.9 the average of ALL bids).
 Otherwise return "pass".
 "reason": one sentence. "problems": each wrong claim, quoted, with what DATA actually says ([] when pass).
 Answer with JSON only: {"verdict": "pass"|"fail", "reason": "...", "problems": [...]}"""
 
 
+CURRENCY = re.compile(r"[$€£¥]|\b(dollars?|usd|euros?|eur|pounds?)\b", re.I)
+OUR_CAMPAIGN = re.compile(r"\bour (campaign|advertiser)s?\b", re.I)
+# "X ... P% of ... Y" in one sentence: P must be X / Y
+# (Y must follow "of" in the same clause: no comma or semicolon in between; advertiser IDs are not amounts)
+SHARE_OF = re.compile(r"(?<!advertiser )(\d[\d,]*(?:\.\d+)?)(?![\d.,]*%)[^.%\d]{0,60}?(\d+(?:\.\d+)?)%\s+of\b"
+                      r"[^.,;\d]{0,60}?(?<!advertiser )(\d[\d,]*(?:\.\d+)?)")
+
+
+def rule_problems(text):
+    """Mechanical rules that code checks better than a model (gaps 1 and 2). Returns a list of problems."""
+    problems = []
+    if CURRENCY.search(text):
+        problems.append(f"uses a currency ('{CURRENCY.search(text).group(0)}'): money here is in dataset units")
+    if OUR_CAMPAIGN.search(text):
+        problems.append("calls something 'our campaign': name the advertiser, or 'all five campaigns' for the total")
+    for sentence in re.split(r"(?<=[.;!?])\s+", text):
+        for m in SHARE_OF.finditer(sentence):
+            x, p, y = (float(g.replace(",", "")) for g in m.groups())
+            if y == 0:
+                continue
+            decimals = len(m.group(2).split(".")[1]) if "." in m.group(2) else 0
+            tolerance = 0.5 * 10 ** -decimals + 0.005 * abs(p)      # rounding of P and of X, Y
+            if abs(100 * x / y - p) > tolerance:
+                problems.append(f"mixed denominators: {m.group(2)}% is not {m.group(1)} / {m.group(3)} "
+                                f"({100 * x / y:.1f}%): one denominator per sentence")
+    return problems
+
+
 def judge(task, data, output, *, run_id, purpose, attempt=1):
-    """Cohere checks output against data. Returns {"verdict", "reason", "problems"}."""
+    """Code rules first, then Cohere checks output against data. Returns {"verdict", "reason", "problems"}."""
+    text = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)
+    problems = rule_problems(text)
+    if problems:
+        verdict = {"verdict": "fail", "reason": "Failed the code checks: " + "; ".join(problems), "problems": problems}
+        _log(run_id=run_id, purpose=purpose, step="judge", attempt=attempt, provider="rules", model="code",
+             prompt=text, output=json.dumps(verdict), verdict="fail", reason=verdict["reason"], latency_ms=0)
+        return verdict
     prompt = (f"TASK the answer was written for:\n{task}\n\nDATA:\n{_data_block(data)}\n\n"
               f"ANSWER:\n{json.dumps(output, ensure_ascii=False)}")
     return call("cohere", JUDGE_RULES, prompt, JUDGE_SCHEMA,
