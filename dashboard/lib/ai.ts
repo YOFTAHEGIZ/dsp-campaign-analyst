@@ -40,10 +40,12 @@ Always cast in filters and joins: advertiser_id::int and report_date::date (some
 Rates are ratios of sums, never averages of daily rates:
   CTR = SUM(clicked_impressions) / SUM(impressions)      CVR = SUM(post_click_conversions) / SUM(clicked_impressions)
   CPM = 1000 * SUM(total_cost) / SUM(impressions)         CPC = SUM(total_cost) / SUM(clicked_impressions)
-  CPA = SUM(total_cost) / SUM(converted_impressions)      win rate = SUM(wins) / SUM(bids) (only rows with bids > 0)
+  CPA = SUM(total_cost) / SUM(conversions)                win rate = SUM(wins) / SUM(bids) (only rows with bids > 0)
   average bid = SUM(sum_bid_price) / SUM(bids)            average paid = SUM(sum_paying_price) / SUM(wins)
   paid / bid = SUM(sum_paying_price) / SUM(sum_bid_price_won)
 Use NULLIF(x, 0) when dividing, and ROUND(..., n) on numeric values (cast to numeric first).
+To find the highest or lowest, ORDER BY the exact unrounded value, never by a rounded column: rates here are tiny,
+so rounding first makes ties and picks the wrong row. Round only what you show: CTR and CVR to 4 decimals as _pct.
 Percentages: compute them as 100.0 * ... and name the column with _pct (e.g. paid_vs_bid_pct = 23.0 means 23%).
 A column without _pct that holds a share is a fraction (0.23 means 23%).
 Hours are 0 to 23, China time. Prices are iPinYou units per 1,000 impressions, not dollars.`;
@@ -199,9 +201,16 @@ async function runTool(name: string, args: Record<string, unknown>, queries: Que
 // ---------------------------------------------------------------- calling the models
 
 export async function post(url: string, headers: Record<string, string>, body: unknown) {
-  for (const wait of [1000, 3000, -1]) {
-    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers },
-                                   body: JSON.stringify(body), signal: AbortSignal.timeout(40000) });
+  for (const wait of [2000, 6000, -1]) {
+    let res: Response;
+    try {
+      res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers },
+                               body: JSON.stringify(body), signal: AbortSignal.timeout(40000) });
+    } catch (e) {
+      // The connection itself failed ("fetch failed", timeout): a network blip, so wait and try again too
+      if (wait > 0) { await new Promise((r) => setTimeout(r, wait)); continue; }
+      throw new Error(`network error: ${(e as Error).message}`);
+    }
     if (res.ok) return res.json();
     const text = (await res.text()).replace(/\s+/g, " ").slice(0, 300);
     if ([429, 500, 502, 503, 504].includes(res.status) && wait > 0) {
@@ -312,6 +321,15 @@ async function groqAgent(prompt: string, queries: QueryResult[], log: Log): Prom
   throw new Error(`no answer within ${LIMITS.steps} steps`);
 }
 
+/** "HTTP 429: {long JSON}" -> "HTTP 429 (quota or rate limit)", so every provider's reason fits in the note. */
+function shortError(message: string) {
+  const code = message.match(/HTTP (\d{3})/)?.[1];
+  const why: Record<string, string> = { "429": "quota or rate limit", "503": "model busy", "500": "server error",
+                                        "401": "key rejected", "403": "key not allowed", "404": "model not found",
+                                        "413": "request too large" };
+  return code ? `HTTP ${code} (${why[code] ?? "error"})` : message.slice(0, 120);
+}
+
 /** Gemini first; if it fails, Groq starts again from the question. */
 async function agent(prompt: string, log: Log) {
   const errors: string[] = [];
@@ -321,9 +339,10 @@ async function agent(prompt: string, log: Log) {
     try {
       return { text: await run(prompt, queries, log), queries, provider };
     } catch (e) {
-      errors.push(`${provider}: ${(e as Error).message}`);
+      errors.push(`${provider}: ${shortError((e as Error).message)}`);
     }
   }
+  if (!GROQ_KEY) errors.push("groq: not tried, GROQ_API_KEY is not set");
   throw new Error(errors.join(" | ") || "no model key set");
 }
 
@@ -475,7 +494,7 @@ export async function ask(question: string): Promise<AskResult> {
     try {
       result = await agent(prompt, log);
     } catch (e) {
-      out.note = `No model could answer right now (${(e as Error).message.slice(0, 200)}). Please try again in a minute.`;
+      out.note = `No model could answer right now (${(e as Error).message.slice(0, 300)}). Please try again in a minute.`;
       return out;
     }
     out.provider = result.provider;

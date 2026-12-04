@@ -137,6 +137,7 @@ export async function getModelHealth(): Promise<{ days: ModelDay[]; total: Model
 export type EvalRun = {
   suite: string; run_at: string; passed: number; total: number;
   failed: string[]; kappa: number | null; planted: number | null; planted_caught: number | null;
+  retried: number | null;
 };
 
 export async function getEvals(): Promise<{ latest: Record<string, EvalRun>; history: EvalRun[]; ready: boolean }> {
@@ -149,7 +150,7 @@ export async function getEvals(): Promise<{ latest: Record<string, EvalRun>; his
       return {
         suite: String(r.suite), run_at: String(r.run_at), passed: Number(r.passed), total: Number(r.total),
         failed: Array.isArray(d.failed) ? (d.failed as string[]).map(String) : [],
-        kappa: num(d.kappa), planted: num(d.planted), planted_caught: num(d.planted_caught),
+        kappa: num(d.kappa), planted: num(d.planted), planted_caught: num(d.planted_caught), retried: num(d.retried),
       };
     });
     const latest: Record<string, EvalRun> = {};

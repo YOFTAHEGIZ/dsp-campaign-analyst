@@ -21,7 +21,8 @@ const SUITE: Record<string, string> = { ask: "Ask the data tests", judge_rules: 
 function EvalKpi({ label, run, what }: { label: string; run?: EvalRun; what: string }) {
   if (!run) return <Kpi label={label} value="–" note={`not run yet: ${what}`} />;
   return <Kpi label={label} value={pct(run.total ? run.passed / run.total : null)}
-              note={`${run.passed} of ${run.total} · ${run.run_at.slice(0, 10)} · ${what}`} />;
+              note={`${run.passed} of ${run.total} · ${run.run_at.slice(0, 10)}` +
+                    (run.retried ? ` · ${run.retried} re-run after a service error` : "") + ` · ${what}`} />;
 }
 
 export default async function Health({ searchParams }: { searchParams: Promise<Search> }) {
