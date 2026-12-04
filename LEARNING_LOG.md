@@ -4,6 +4,13 @@ What I learned, what blocked me, and how I got unblocked. Newest entry first.
 The weekly progress email reads the entries of the last 7 days, so keep this format:
 a heading "## YYYY-MM-DD: title", then the four lines below (leave a line empty if it does not apply).
 
+## 2026-12-04: Week 4: monitoring, evaluations, README and CI
+
+- **Learned:** read why each test failed before trusting the score.
+- **Blocked by:** the AI rounded numbers before sorting and picked the wrong answer.
+- **Got unblocked by:** sorting by the exact value and rounding only for display.
+- **Next:** switch on the daily report.
+
 ## 2026-11-13: Weekly progress email
 
 - **Learned:** GitHub Actions can run a script on a schedule; cron runs in UTC, so 18:00 in Addis is 15:00.
