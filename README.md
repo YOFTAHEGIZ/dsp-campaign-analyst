@@ -4,7 +4,7 @@ A campaign dashboard built on real ad-auction logs from the **iPinYou** dataset 
 It shows how the campaigns perform, what we pay in the auctions, what changed and why, and answers questions in
 plain English. Every number the AI writes is checked against the data before anyone sees it.
 
-**Live dashboard:** [[dsp-campaign-analyst.vercel.app]] · **Learning log:** [LEARNING_LOG.md](LEARNING_LOG.md)
+**Live dashboard:** [dsp-campaign-analyst.vercel.app](https://dsp-campaign-analyst.vercel.app) · **Learning log:** [LEARNING_LOG.md](LEARNING_LOG.md)
 
 ## Quick start
 
