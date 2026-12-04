@@ -146,6 +146,12 @@ def test_main_dry_run_with_github(monkeypatch, tmp_path, capsys):
                         lambda self, path: next(v for k, v in answers.items() if path.startswith(k)))
     monkeypatch.setattr(weekly, "PREVIEW", tmp_path / "preview.html")
     monkeypatch.setenv("GITHUB_REPOSITORY", "x/y")
+
+    class FrozenClock(weekly.datetime):        # the sample issues are dated around NOW, not today
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz) if tz else NOW
+    monkeypatch.setattr(weekly, "datetime", FrozenClock)
     monkeypatch.setattr(sys, "argv", ["send_weekly_progress.py", "--dry-run"])
     weekly.main()
     out = capsys.readouterr().out

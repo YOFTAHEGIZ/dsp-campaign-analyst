@@ -44,6 +44,7 @@ import duckdb
 
 import clean
 import model
+import runlog
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -128,14 +129,26 @@ def arrived_counts(con, after, up_to):
 
 # ---- One tick -------------------------------------------------------------------
 
-def process(con, watermark, target, quiet=True):
+def process(con, watermark, target, quiet=True, run=None):
     """Steps 1-3 of a tick, in DuckDB only: make the hours up to target visible, check them,
     rebuild the model. Returns the days to send to Neon and the counts that arrived."""
-    clean.prepare(con, up_to=target, quiet=quiet)
+    try:
+        results = clean.prepare(con, up_to=target, quiet=quiet)
+    except clean.DataQualityError as error:
+        if run:
+            run.checks(getattr(error, "results", []))
+        raise
+    if run:
+        run.checks(results)
+        run.step("clean and check", rows=int(next((r["value"] for r in results if r["check"] == "impressions loaded"), 0)))
     model.build(con, quiet=quiet)
+    if run:
+        run.step("build model")
     problems = model.check(con, quiet=quiet)
     if problems:
         raise SystemExit("Model check failed: " + ", ".join(problems) + ". Watermark not moved.")
+    if run:
+        run.step("model checks")
     return changed_days(con, watermark, target), arrived_counts(con, watermark, target)
 
 
@@ -157,24 +170,35 @@ def tick(hours=1, catch_up=False, rebuild=False):
     quiet = not catch_up
     print(f"Tick: {label(pending[0])}" + (f" to {label(target)}" if target != pending[0] else ""), flush=True)
 
-    # 1-3. Only the hours up to target are visible; checks; full model rebuild
+    # Every run is logged (start, end, rows per step, checks, error): Health tab
+    run = runlog.Run("rebuild" if rebuild else "catch-up" if catch_up else "tick",
+                     f"{label(pending[0])} to {label(target)}")
     try:
-        days, (impressions, clicks, conversions) = process(con, watermark, target, quiet)
-    finally:
-        con.close()  # load.py opens the warehouse read-only
+        # 1-3. Only the hours up to target are visible; checks; full model rebuild
+        try:
+            days, (impressions, clicks, conversions) = process(con, watermark, target, quiet, run)
+        finally:
+            con.close()  # load.py opens the warehouse read-only
 
-    # 4. Send the changed days to Neon (load.py needs NEON_DATABASE_URL)
-    import load
-    load.load(dates=days, processed_up_to=end_of(target),
-              mode="catch-up" if catch_up else "hourly", quiet=quiet)
+        # 4. Send the changed days to Neon (load.py needs NEON_DATABASE_URL)
+        import load
+        loaded = load.load(dates=days, processed_up_to=end_of(target),
+                           mode="catch-up" if catch_up else "hourly", quiet=quiet)
+        run.step("load to Neon", rows=sum(loaded.values()))
 
-    # 5. Everything worked: move the watermark
-    con = duckdb.connect(str(WAREHOUSE))
-    set_watermark(con, target)
-    con.close()
+        # 5. Everything worked: move the watermark
+        con = duckdb.connect(str(WAREHOUSE))
+        set_watermark(con, target)
+        con.close()
+        run.step("move watermark")
 
-    # 6. What changed: anomalies + AI explanations (never breaks the tick)
-    what_changed(quiet)
+        # 6. What changed: anomalies + AI explanations (never breaks the tick)
+        what_changed(quiet)
+        run.step("what changed")
+    except BaseException as error:   # the run is logged as failed, then the error carries on as before
+        run.finish("failed", f"{type(error).__name__}: {error}")
+        raise
+    run.finish("ok")
 
     left = len([h for h in pending if h > target])
     print(f"  arrived: {impressions:,} impressions, {clicks:,} clicks, {conversions:,} conversions")

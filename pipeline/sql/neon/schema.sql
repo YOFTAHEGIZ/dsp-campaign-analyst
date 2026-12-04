@@ -91,12 +91,40 @@ CREATE TABLE IF NOT EXISTS hourly_pacing (
     PRIMARY KEY (advertiser_id, report_date, hour)
 );
 
+-- What made up each hour: ad exchange, slot size and region (review gap 4)
+CREATE TABLE IF NOT EXISTS hourly_segments (
+    advertiser_id INTEGER NOT NULL,
+    report_date DATE NOT NULL,
+    hour INTEGER NOT NULL,
+    dimension TEXT NOT NULL,            -- ad_exchange | slot_size | region
+    segment TEXT NOT NULL,              -- e.g. 2, 300x250, 216
+    impressions BIGINT NOT NULL,
+    clicked_impressions BIGINT NOT NULL,
+    total_cost NUMERIC(18, 3) NOT NULL,
+    PRIMARY KEY (advertiser_id, report_date, hour, dimension, segment)
+);
+
 -- ---- When each table was last loaded (the dashboard shows it) ----
 
 CREATE TABLE IF NOT EXISTS load_log (
     loaded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     table_name TEXT NOT NULL,
     rows_loaded INTEGER NOT NULL
+);
+
+-- ---- Every pipeline run (review step 5: monitoring; written by runlog.py, shown on the Health tab) ----
+
+CREATE TABLE IF NOT EXISTS pipeline_runs (
+    id BIGSERIAL PRIMARY KEY,
+    kind TEXT NOT NULL,                 -- tick | catch-up | rebuild
+    hours TEXT,                         -- which data hours this run processed
+    started_at TIMESTAMPTZ NOT NULL,
+    finished_at TIMESTAMPTZ,
+    status TEXT NOT NULL,               -- running | ok | failed
+    steps JSONB,                        -- [{step, rows, seconds}]
+    checks JSONB,                       -- [{check, value, status}]
+    checks_failed INTEGER,
+    error TEXT                          -- connection strings and keys removed
 );
 
 -- ---- Rates, for checking the numbers in the Neon SQL editor ----

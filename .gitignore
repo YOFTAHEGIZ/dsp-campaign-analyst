@@ -23,3 +23,9 @@ data/
 .vscode/
 # Weekly email preview (made by --dry-run)
 reports/weekly_progress_preview.html
+
+# Settings templates (no values) may be committed
+!.env.example
+
+# Promptfoo result files (local test runs)
+evals/results_*.json

@@ -14,6 +14,7 @@ Run from the project root, with .venv active.
   3. Score it:
          python scripts/judge_agreement.py --score
      -> agreement rate, the 2x2 table, Cohen's kappa, written to evals/judge_agreement.md
+        and saved to Neon (table eval_results) for the dashboard's Health tab
 """
 import argparse
 import csv
@@ -140,6 +141,14 @@ def score():
     REPORT.write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     print(f"\nSaved {REPORT.relative_to(ROOT)}")
+    # Week 4: the agreement rate goes on the dashboard's Health tab
+    try:
+        from save_eval_results import save
+        save("judge_agreement", both_pass + both_fail, n,
+             {"kappa": round(kappa, 2), "planted": len(planted), "planted_caught": caught,
+              "wrong_let_through": judge_pass_me_fail, "right_blocked": judge_fail_me_pass})
+    except Exception as error:      # the report file is already saved; Neon is a bonus
+        print(f"(Could not save to Neon: {type(error).__name__}. The report file is saved.)")
 
 
 if __name__ == "__main__":

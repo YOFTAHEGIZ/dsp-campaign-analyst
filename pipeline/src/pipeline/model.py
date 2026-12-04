@@ -8,7 +8,7 @@ Runs the SQL files in this order (each file is one SELECT; the file name is the 
     1. pipeline/sql/intermediate  clicks/conversions linked to impressions, user agents
     2. pipeline/sql/facts         fact_impressions, fact_clicks, fact_conversions, fact_bids
     3. pipeline/sql/dimensions    dim_advertiser, dim_campaign, dim_date
-    4. pipeline/sql/marts         daily_campaign, daily_auction, hourly_pacing (sent to Neon)
+    4. pipeline/sql/marts         daily_campaign, daily_auction, hourly_pacing, hourly_segments (sent to Neon)
 
 Everything is stored in data/processed/warehouse.duckdb (clean.py must run first: it creates
 the staging views). The two biggest facts are VIEWS, so the warehouse file stays small.
@@ -88,6 +88,9 @@ def check(con, quiet=False):
         ("cost in hourly_pacing",
          "SELECT SUM(total_cost) FROM daily_campaign",
          "SELECT SUM(total_cost) FROM hourly_pacing"),
+        ("impressions in hourly_segments (each dimension)",
+         "SELECT 3 * SUM(impressions) FROM hourly_pacing",
+         "SELECT SUM(impressions) FROM hourly_segments"),
         ("advertisers in dim_campaign",
          "SELECT COUNT(DISTINCT advertiser_id) FROM fact_impressions",
          "SELECT COUNT(*) FROM dim_campaign"),

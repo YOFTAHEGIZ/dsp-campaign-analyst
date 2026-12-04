@@ -68,6 +68,12 @@ class LLMError(Exception):
 
 # ---------------------------------------------------------------- 1. Query
 
+
+# Change this whenever GENERATE_RULES, JUDGE_RULES or a task prompt changes, so the Health tab
+# can compare pass rates before and after a prompt change. Same value in dashboard/lib/ai.ts.
+PROMPT_VERSION = "2026-12-02"
+
+
 def _plain(v):
     """Make database values JSON-friendly (Decimal -> float, dates -> text)."""
     if isinstance(v, Decimal):
@@ -112,10 +118,12 @@ def _log(**row):
                 _schema_ready = True
             con.execute(
                 """INSERT INTO llm_calls (run_id, purpose, step, attempt, provider, model, prompt,
-                                          output, verdict, reason, latency_ms, error)
+                                          output, verdict, reason, latency_ms, error, prompt_version)
                    VALUES (%(run_id)s, %(purpose)s, %(step)s, %(attempt)s, %(provider)s, %(model)s,
-                           %(prompt)s, %(output)s, %(verdict)s, %(reason)s, %(latency_ms)s, %(error)s)""",
-                {"output": None, "verdict": None, "reason": None, "error": None, **row})
+                           %(prompt)s, %(output)s, %(verdict)s, %(reason)s, %(latency_ms)s, %(error)s,
+                           %(prompt_version)s)""",
+                {"output": None, "verdict": None, "reason": None, "error": None,
+                 "prompt_version": PROMPT_VERSION, **row})
     except psycopg.Error as e:
         print(f"  (llm log failed: {str(e).splitlines()[0]})")
 
@@ -302,8 +310,9 @@ Rules:
   23.0 = 23%): never multiply it by 100. Only a share in a column without _pct becomes a percentage (0.0723 -> 7.23%).
 - If DATA does not support a claim, leave the claim out. Never guess causes; say "the data shows" only
   what DATA shows.
-- Write numbers as they appear in DATA (already formatted: 8,573 / 946.4 / down 100%). Write decreases as
-  "fell 100%" or "down 100%", never "dropped by -100%".
+- Write numbers as they appear in DATA (already formatted: 8,573 / 946.4 / 0.126% / down 100%). The change
+  already says "up" or "down": write it once ("up 202%", or "rose 202%"), never "up up", "by up" or "by -100%".
+  Write times as in DATA (03:00).
 - Money columns (spend, CPM, CPC, CPA, prices) are iPinYou dataset units, NOT dollars: never use $, EUR,
   "dollars" or any currency word or symbol.
 - When DATA covers all advertisers together, that total is not an advertiser: never call it "our campaign"
@@ -329,11 +338,20 @@ def fmt_cell(v, column=""):
 
 
 def for_models(data):
-    """The same formatted copy of the query results goes to the writer and to the judge."""
+    """The same formatted copy of the query results goes to the writer and to the judge.
+    In rows that have a metric column, CTR values get their % sign (0.126 -> 0.126%)."""
     out = {}
     for name, r in data.items():
         if isinstance(r, dict) and "columns" in r and "rows" in r:
-            out[name] = {**r, "rows": [[fmt_cell(v, c) for v, c in zip(row, r["columns"])] for row in r["rows"]]}
+            cols = r["columns"]
+            rows = []
+            for row in r["rows"]:
+                shown = [fmt_cell(v, c) for v, c in zip(row, cols)]
+                if "metric" in cols and row[cols.index("metric")] == "ctr":
+                    shown = [f"{x}%" if c in ("value", "usual", "baseline") and x is not None else x
+                             for x, c in zip(shown, cols)]
+                rows.append(shown)
+            out[name] = {**r, "rows": rows}
         else:
             out[name] = r
     return out
@@ -396,6 +414,9 @@ Answer with JSON only: {"verdict": "pass"|"fail", "reason": "...", "problems": [
 
 CURRENCY = re.compile(r"[$€£¥]|\b(dollars?|usd|euros?|eur|pounds?)\b", re.I)
 OUR_CAMPAIGN = re.compile(r"\bour (campaign|advertiser)s?\b", re.I)
+# "up up 202%", "change by up 57%", "dropped by -100%", "rose up 12%" (review gap 9)
+DOUBLED = re.compile(r"\b(up up|down down|by up|by down|by -\d[\d.]*|(rose|rise|increased?|grew|jumped) up|"
+                     r"(fell|fall|dropped|decreased?|declined) down|in percent of)\b", re.I)
 # "X ... P% of ... Y" in one sentence: P must be X / Y
 # (Y must follow "of" in the same clause: no comma or semicolon in between; advertiser IDs are not amounts)
 SHARE_OF = re.compile(r"(?<!advertiser )(\d[\d,]*(?:\.\d+)?)(?![\d.,]*%)[^.%\d]{0,60}?(\d+(?:\.\d+)?)%\s+of\b"
@@ -407,6 +428,9 @@ def rule_problems(text):
     problems = []
     if CURRENCY.search(text):
         problems.append(f"uses a currency ('{CURRENCY.search(text).group(0)}'): money here is in dataset units")
+    doubled = DOUBLED.search(text)
+    if doubled:
+        problems.append(f"clumsy wording '{doubled.group(0)}': write 'up 202%' or 'rose 202%', once")
     if OUR_CAMPAIGN.search(text):
         problems.append("calls something 'our campaign': name the advertiser, or 'all five campaigns' for the total")
     for sentence in re.split(r"(?<=[.;!?])\s+", text):

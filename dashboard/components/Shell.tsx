@@ -6,7 +6,7 @@ import { filterQuery } from "@/lib/url";
 import type { Advertiser, Day, Filters as FilterValues, Status } from "@/lib/data";
 
 export default function Shell({ tab, advertisers, days, filters, lastLoad, status, children }: {
-  tab: "performance" | "auction" | "changes" | "ask"; advertisers: Advertiser[]; days: Day[]; filters: FilterValues;
+  tab: "performance" | "auction" | "changes" | "ask" | "health" | "metrics"; advertisers: Advertiser[]; days: Day[]; filters: FilterValues;
   lastLoad: string | null; status: Status; children: React.ReactNode;
 }) {
   const q = filterQuery(filters, days);      // the tabs keep the current filters
@@ -38,6 +38,8 @@ export default function Shell({ tab, advertisers, days, filters, lastLoad, statu
         <Link href={`/auction${q}`} className={tab === "auction" ? "on" : ""}>Auction insights</Link>
         <Link href={`/changes${q}`} className={tab === "changes" ? "on" : ""}>What changed</Link>
         <Link href={`/ask${q}`} className={tab === "ask" ? "on" : ""}>Ask the data</Link>
+        <Link href={`/health${q}`} className={tab === "health" ? "on" : ""}>Health</Link>
+        <Link href={`/metrics${q}`} className={tab === "metrics" ? "on" : ""}>Definitions</Link>
       </nav>
       {children}
       <AutoRefresh seconds={60} />

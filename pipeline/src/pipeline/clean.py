@@ -202,7 +202,9 @@ def prepare(con, up_to=None, quiet=False):
         save_results(results)
     failed = [r["check"] for r in results if r["status"] == "FAIL"]
     if failed:
-        raise DataQualityError("Data quality FAILED: " + "; ".join(failed))
+        error = DataQualityError("Data quality FAILED: " + "; ".join(failed))
+        error.results = results          # the run log stores which checks failed
+        raise error
     return results
 
 

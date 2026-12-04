@@ -10,7 +10,7 @@
 -- How to use (Neon console > Postgres database > SQL Editor, as neondb_owner):
 --   1. Make a strong password on your laptop:  python -c "import secrets; print(secrets.token_urlsafe(24))"
 --   2. Replace PASTE_PASSWORD_HERE below with it IN THE EDITOR ONLY. Never save the password in this file.
---   3. Run everything. The first check should list 9 rows, all SELECT; the second, 0 rows.
+--   3. Run everything. The first check should list 10 rows, all SELECT; the second, 0 rows.
 --   4. .env and Vercel: AI_DATABASE_URL = your NEON_DATABASE_URL with
 --      "neondb_owner:<old password>" replaced by "ai_reader:<new password>". Never commit it.
 
@@ -27,6 +27,7 @@ GRANT SELECT ON
     daily_campaign,
     daily_auction,
     hourly_pacing,
+    hourly_segments,
     dim_advertiser,
     dim_campaign,
     dim_date,
@@ -41,7 +42,7 @@ ALTER ROLE ai_reader SET default_transaction_read_only = on;
 ALTER ROLE ai_reader SET statement_timeout = '5s';
 
 -- E. Checks
--- E1: 9 rows, all SELECT
+-- E1: 10 rows, all SELECT
 SELECT table_name, privilege_type
 FROM information_schema.role_table_grants
 WHERE grantee = 'ai_reader'

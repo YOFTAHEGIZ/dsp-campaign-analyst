@@ -8,7 +8,8 @@ import InsightsPanel from "@/components/InsightsPanel";
 import { aiReady } from "@/lib/ai";
 import { getInsights } from "@/lib/insights";
 import {
-  getAdvertisers, getByAdvertiser, getDaily, getDays, getHourly, getLastLoad, getStatus, parseFilters,
+  bidCompleteness, cpa, getAdvertisers, getByAdvertiser, getDaily, getDays, getHourly, getLastLoad, getStatus,
+  MIN_CONVERSIONS, parseFilters,
 } from "@/lib/data";
 import { fmtCompact, fmtDate, fmtInt, fmtNum, fmtPct, ratio, wilson } from "@/lib/format";
 
@@ -34,6 +35,17 @@ export default async function Performance({ searchParams }: { searchParams: Prom
     conversions: a.conversions + d.conversions, converted: a.converted + d.converted,
     post_click: a.post_click + d.post_click, cost: a.cost + d.cost, bids: a.bids + d.bids, wins: a.wins + d.wins,
   }), { impressions: 0, clicks: 0, clicked: 0, conversions: 0, converted: 0, post_click: 0, cost: 0, bids: 0, wins: 0 });
+
+  // Win rate only from days whose bid log looks complete (review gap 6)
+  const bidCheck = bidCompleteness(daily.map((d) => ({ date: d.date, bids: d.bids, wins: d.wins })));
+  const okDays = new Set(bidCheck.complete);
+  const kept = daily.filter((d) => okDays.has(d.date));
+  const winRate = ratio(kept.reduce((a, d) => a + d.wins, 0), kept.reduce((a, d) => a + d.bids, 0));
+  const winNote = !bidCheck.hasBids ? "no bid data for this selection"
+    : bidCheck.incomplete.length
+      ? `${kept.length} of ${daily.length} days; bid log incomplete on ${bidCheck.incomplete.map(fmtDate).join(", ")}`
+      : `${fmtInt(t.bids)} bids`;
+  const selectionCpa = cpa(t.cost, t.conversions);
 
   const ctr = ratio(t.clicked, t.impressions);
   const [ctrLo, ctrHi] = wilson(t.clicked, t.impressions);
@@ -79,14 +91,17 @@ export default async function Performance({ searchParams }: { searchParams: Prom
         <Kpi label="Clicks" value={fmtInt(t.clicks)} note={`${fmtInt(t.clicked)} clicked impressions`} />
         <Kpi label="CTR" value={fmtPct(ctr, 3)} note={`95% CI ${fmtPct(ctrLo, 3)}–${fmtPct(ctrHi, 3)}`} />
         <Kpi label="CPC" value={fmtNum(ratio(t.cost, t.clicked))} note="spend per clicked impression" />
-        <Kpi label="Conversions" value={fmtInt(t.conversions)} note={`${fmtInt(t.post_click)} after a click`} />
-        <Kpi label="CVR" value={fmtPct(ratio(t.post_click, t.clicked), 1)} note="post-click conversions ÷ clicks" />
-        <Kpi label="CPA" value={fmtNum(ratio(t.cost, t.converted), 0)}
-             note={t.converted ? "spend per converted impression" : "no conversions"} />
-        <Kpi label="Win rate" value={fmtPct(ratio(t.wins, t.bids), 1)} note={`${fmtInt(t.bids)} bids`} />
+        <Kpi label="Conversions" value={fmtInt(t.conversions)} note={`conversion events; ${fmtInt(t.post_click)} after a click`} />
+        <Kpi label="CVR" value={fmtPct(ratio(t.post_click, t.clicked), 1)} note="post-click conversions ÷ clicked impressions" />
+        <Kpi label="CPA" value={selectionCpa == null ? "–" : fmtNum(selectionCpa, 0)}
+             note={selectionCpa == null
+               ? `hidden: needs at least ${MIN_CONVERSIONS} conversions (has ${fmtInt(t.conversions)})`
+               : "spend per conversion"} />
+        <Kpi label="Win rate" value={bidCheck.hasBids ? fmtPct(winRate, 1) : "–"} note={winNote} />
       </section>
 
       <InsightsPanel key={`${filters.advertiser}-${filters.from}-${filters.to}`} initial={insights} ready={aiReady}
+                     label={`${filters.advertiser == null ? "All five campaigns" : `Advertiser ${filters.advertiser}`}, ${fmtDate(filters.from)} to ${fmtDate(filters.to)}`}
                      advertiser={filters.advertiser} from={filters.from} to={filters.to} />
 
       <section className="grid2">
@@ -125,7 +140,8 @@ export default async function Performance({ searchParams }: { searchParams: Prom
 
       <section className="card">
         <h2>Advertisers compared</h2>
-        <p className="note">Same dates for every advertiser. Click a name to select it.</p>
+        <p className="note">Same dates for every advertiser. Click a name to select it. CPA is shown only with at
+          least {MIN_CONVERSIONS} conversions; win rate counts only days whose bid log looks complete.</p>
         <table>
           <thead>
             <tr><th>Advertiser</th><th>Impressions</th><th>Spend</th><th>CPM</th><th>CTR</th><th>CPC</th>
@@ -144,8 +160,9 @@ export default async function Performance({ searchParams }: { searchParams: Prom
                 <td>{fmtPct(ratio(a.clicked, a.impressions), 3)}</td>
                 <td>{fmtNum(ratio(a.cost, a.clicked))}</td>
                 <td>{fmtInt(a.conversions)}</td>
-                <td>{fmtNum(ratio(a.cost, a.converted), 0)}</td>
-                <td>{fmtPct(ratio(a.wins, a.bids), 1)}</td>
+                <td title={cpa(a.cost, a.conversions) == null ? `fewer than ${MIN_CONVERSIONS} conversions` : undefined}>
+                  {cpa(a.cost, a.conversions) == null ? "–" : fmtNum(cpa(a.cost, a.conversions), 0)}</td>
+                <td>{a.bids ? fmtPct(ratio(a.wins, a.bids), 1) : "–"}</td>
               </tr>
             ))}
           </tbody>
@@ -163,7 +180,8 @@ export default async function Performance({ searchParams }: { searchParams: Prom
             {daily.map((d) => (
               <tr key={d.date}>
                 <td>{fmtDate(d.date)}</td><td>{fmtInt(d.bids)}</td><td>{fmtInt(d.impressions)}</td>
-                <td>{fmtPct(ratio(d.wins, d.bids), 1)}</td><td>{fmtInt(d.clicks)}</td>
+                <td title={okDays.has(d.date) ? undefined : "bid log looks incomplete for this day"}>
+                  {okDays.has(d.date) ? fmtPct(ratio(d.wins, d.bids), 1) : "–*"}</td><td>{fmtInt(d.clicks)}</td>
                 <td>{fmtPct(ratio(d.clicked, d.impressions), 3)}</td><td>{fmtInt(d.conversions)}</td>
                 <td>{fmtInt(d.cost)}</td><td>{fmtNum(ratio(1000 * d.cost, d.impressions))}</td>
                 <td>{fmtNum(ratio(d.cost, d.clicked))}</td>
@@ -171,6 +189,10 @@ export default async function Performance({ searchParams }: { searchParams: Prom
             ))}
           </tbody>
         </table>
+      {bidCheck.incomplete.length > 0 && (
+          <p className="note">* Win rate not shown: that day has far fewer bids for the same number of wins than the other
+            days, so its bid log is probably incomplete (a logging gap, not a change in the auctions).</p>
+        )}
       </section>
     </Shell>
   );

@@ -1,0 +1,6 @@
+# Extra libraries for the analysis notebooks (the pipeline's own list is pipeline/requirements.txt)
+jupyterlab
+pandas
+numpy
+scipy
+matplotlib

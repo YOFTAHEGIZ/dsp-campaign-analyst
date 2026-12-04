@@ -6,8 +6,8 @@ import type { InsightsRow } from "@/lib/insights";
 
 const ICON = { good: "▲", watch: "●", info: "■" } as const;
 
-export default function InsightsPanel({ initial, advertiser, from, to, ready }: {
-  initial: InsightsRow | null; advertiser: number | null; from: string; to: string; ready: boolean;
+export default function InsightsPanel({ initial, advertiser, from, to, ready, label }: {
+  initial: InsightsRow | null; advertiser: number | null; from: string; to: string; ready: boolean; label: string;
 }) {
   const [row, setRow] = useState<InsightsRow | null>(initial);
   const [busy, setBusy] = useState(false);
@@ -30,7 +30,7 @@ export default function InsightsPanel({ initial, advertiser, from, to, ready }: 
   return (
     <section className="card insights">
       <div className="insights-head">
-        <h2>Insights for this selection</h2>
+        <h2>Insights: {label}</h2>
         {ready && row && <button type="button" onClick={() => write(true)} disabled={busy}>{busy ? "Writing…" : "Write again"}</button>}
       </div>
       {!ready && <p className="note">AI insights are not set up (keys missing).</p>}
@@ -43,6 +43,11 @@ export default function InsightsPanel({ initial, advertiser, from, to, ready }: 
         </p>
       )}
       {error && <p className="warn">{error}</p>}
+      {row?.status === "pass" && row.items && (
+        <p className="insight-legend"><span style={{ color: "#2f9e44" }}>▲</span> going well ·{" "}
+          <span style={{ color: "var(--orange)" }}>●</span> needs attention ·{" "}
+          <span style={{ color: "var(--blue)" }}>■</span> worth knowing</p>
+      )}
       {row?.status === "pass" && row.items && (
         <ul className="insight-list">
           {row.items.map((x, i) => (

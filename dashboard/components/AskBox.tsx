@@ -60,11 +60,16 @@ function Answer({ item }: { item: Item }) {
       <div className="event-head"><b>{item.question}</b></div>
       {!r && !item.error && <p className="note">Querying the data and checking the answer…</p>}
       {item.error && <p className="warn">{item.error}</p>}
-      {r && (r.status === "pass"
-        ? <h3>{r.answer}</h3>
-        : <p className="note"><span className="badge held">answer withheld</span> {r.note}</p>)}
+      {r && r.status === "pass" && r.kind === "cannot" && (
+        <p className="cannot"><b>ⓘ Can&apos;t answer from this data.</b>{" "}
+          {r.answer?.replace(/^\s*I can.?t answer that from this data:?\s*/i, "")}</p>
+      )}
+      {r && r.status === "pass" && r.kind !== "cannot" && <h3>{r.answer}</h3>}
+      {r && r.status !== "pass" && (
+        <p className="note"><span className="badge held">answer withheld</span> {r.note}</p>
+      )}
       {r && r.queries.length > 0 && (
-        <details open={r.status !== "pass"}>
+        <details>
           <summary>Show the SQL behind this ({r.queries.length} {r.queries.length === 1 ? "query" : "queries"})</summary>
           {r.queries.map((q, i) => (
             <div key={i}>
@@ -77,7 +82,7 @@ function Answer({ item }: { item: Item }) {
           ))}
         </details>
       )}
-      {r && r.status === "pass" && (
+      {r && r.status === "pass" && r.kind !== "cannot" && (
         <p className="credit">
           Answered by {r.provider} from the query results only · checked by Cohere: {r.verdict?.reason}
         </p>

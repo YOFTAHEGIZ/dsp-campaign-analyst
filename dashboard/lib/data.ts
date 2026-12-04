@@ -113,15 +113,47 @@ export async function getByAdvertiser(f: Filters): Promise<AdvertiserRow[]> {
               SUM(conversions) AS conversions, SUM(converted_impressions) AS converted, SUM(total_cost) AS cost
        FROM daily_campaign WHERE ${w.sql} GROUP BY 1 ORDER BY 1`, w.params),
     query<Record<string, string>>(
-      `SELECT advertiser_id::text AS id, SUM(bids) AS bids, SUM(wins) AS wins
-       FROM daily_auction WHERE ${w.sql} GROUP BY 1`, w.params),
+      `SELECT advertiser_id::text AS id, report_date::text AS date, SUM(bids) AS bids, SUM(wins) AS wins
+       FROM daily_auction WHERE ${w.sql} GROUP BY 1, 2`, w.params),
   ]);
-  const byId = new Map(auction.map((r) => [r.id, r]));
+  // win rate per advertiser counts only the days whose bid log looks complete (review gap 6)
+  const byId = new Map<string, { bids: number; wins: number }>();
+  for (const id of new Set(auction.map((r) => r.id))) {
+    const days = auction.filter((r) => r.id === id).map((r) => ({ date: r.date, bids: num(r.bids), wins: num(r.wins) }));
+    const ok = new Set(bidCompleteness(days).complete);
+    const kept = days.filter((d) => ok.has(d.date));
+    byId.set(id, { bids: kept.reduce((a, d) => a + d.bids, 0), wins: kept.reduce((a, d) => a + d.wins, 0) });
+  }
   return campaign.map((r) => ({
     advertiser_id: Number(r.id), impressions: num(r.impressions), clicked: num(r.clicked),
     conversions: num(r.conversions), converted: num(r.converted), cost: num(r.cost),
     bids: num(byId.get(r.id)?.bids), wins: num(byId.get(r.id)?.wins),
   }));
+}
+
+// ---- Data checks shown on the page (review gaps 6 and 8) ---------------------------
+
+/** CPA only with at least this many conversions (review gap 8). */
+export const MIN_CONVERSIONS = 10;
+export const cpa = (cost: number, conversions: number) => (conversions >= MIN_CONVERSIONS ? cost / conversions : null);
+
+export type BidCheck = { complete: string[]; incomplete: string[]; hasBids: boolean };
+
+/** Is each day's bid log complete? (review gap 6) Bids per win should be about the same every day:
+ *  a day with far fewer bids for the same wins (below 70% of the usual ratio, or no bids at all while
+ *  other days have them) most likely lost part of its bid log, so its win rate is not shown. */
+export function bidCompleteness(days: { date: string; bids: number; wins: number }[]): BidCheck {
+  const ratios = days.filter((d) => d.bids > 0 && d.wins > 0).map((d) => d.bids / d.wins).sort((a, b) => a - b);
+  if (!ratios.length) return { complete: [], incomplete: [], hasBids: false };
+  const usual = ratios[Math.floor(ratios.length / 2)];
+  const complete: string[] = [];
+  const incomplete: string[] = [];
+  for (const d of days) {
+    if (d.wins === 0 && d.bids === 0) continue;
+    if (d.bids > 0 && d.wins > 0 && d.bids / d.wins >= 0.7 * usual) complete.push(d.date);
+    else incomplete.push(d.date);
+  }
+  return { complete, incomplete, hasBids: true };
 }
 
 // ---- Auction ---------------------------------------------------------------
@@ -134,11 +166,19 @@ export type AuctionRow = {
 const FLOOR_ORDER = `CASE floor_band WHEN '0' THEN 0 WHEN '1-10' THEN 1 WHEN '11-50' THEN 2
   WHEN '51-100' THEN 3 WHEN '101-200' THEN 4 WHEN '200+' THEN 5 ELSE 6 END`;
 
-export async function getAuction(f: Filters, by: "ad_exchange" | "floor_band" | "date"): Promise<AuctionRow[]> {
+export async function getAuction(f: Filters, by: "ad_exchange" | "floor_band" | "date" | "exchange_floor",
+                                 onlyDays?: string[]): Promise<AuctionRow[]> {
   const w = where(f);
+  if (onlyDays) {                          // e.g. only days whose bid log looks complete (review gap 6)
+    w.params.push(onlyDays);
+    w.sql += ` AND report_date::text = ANY($${w.params.length})`;
+  }
+  const exchange = "COALESCE(ad_exchange::text, 'unknown')";
   const key = by === "date" ? "report_date::text"
-    : by === "ad_exchange" ? "COALESCE(ad_exchange::text, 'unknown')" : "floor_band";
-  const order = by === "floor_band" ? `MIN(${FLOOR_ORDER})` : "1";
+    : by === "ad_exchange" ? exchange
+    : by === "exchange_floor" ? `${exchange} || '|' || floor_band` : "floor_band";
+  const order = by === "floor_band" ? `MIN(${FLOOR_ORDER})`
+    : by === "exchange_floor" ? `MIN(${exchange}), MIN(${FLOOR_ORDER})` : "1";
   const rows = await query<Record<string, string>>(
     `SELECT ${key} AS key, SUM(bids) AS bids, SUM(wins) AS wins, SUM(sum_bid_price) AS sum_bid_price,
             SUM(sum_bid_price_won) AS sum_bid_price_won, SUM(sum_paying_price) AS sum_paying_price,
@@ -182,12 +222,13 @@ export async function getLastLoad(): Promise<string | null> {
 // Unusual hours found by the pipeline (anomalies) and their judged explanations. The AI ran in the
 // pipeline, not here: this page only reads what was stored, so it is fast and costs nothing.
 
-export type Flag = { hour: number; metric: string; value: number; baseline: number; change: number; z: number };
+export type Flag = { hour: number; metric: string; value: number; baseline: number; change: number; z: number;
+                     impressions: number | null; clicks: number | null; data_gap: boolean | null };
 export type ChangeEvent = {
   advertiser_id: number; report_date: string; hour: number; end_hour: number;
-  status: "pass" | "withheld"; headline: string | null; drivers: string[] | null;
+  status: "pass" | "withheld" | "data_gap"; headline: string | null; drivers: string[] | null;
   confidence: "high" | "medium" | "low" | null; note: string | null; sql: string[] | null;
-  provider: string | null; flags: Flag[];
+  provider: string | null; flags: Flag[]; next_step: string | null; spend_affected: number | null;
 };
 export type Changes = { events: ChangeEvent[]; waiting: number; ready: boolean };
 
@@ -197,9 +238,17 @@ export async function getChanges(f: Filters): Promise<Changes> {
     const events = await query<ChangeEvent>(
       `SELECT e.advertiser_id::int AS advertiser_id, e.report_date::text AS report_date, e.hour,
               COALESCE(e.end_hour, e.hour) AS end_hour, e.status, e.headline, e.drivers, e.confidence,
-              e.note, e.sql, e.provider,
+              e.note, e.sql, e.provider, e.next_step,
+              -- how far spend moved from usual in these hours (to order the cards by impact)
+              (SELECT ROUND(SUM(ABS(h.total_cost - (SELECT AVG(o.total_cost) FROM hourly_pacing o
+                                                      WHERE o.advertiser_id = h.advertiser_id AND o.hour = h.hour
+                                                        AND o.report_date <> h.report_date))))
+               FROM hourly_pacing h
+               WHERE h.advertiser_id::int = e.advertiser_id::int AND h.report_date::date = e.report_date::date
+                 AND h.hour BETWEEN e.hour AND COALESCE(e.end_hour, e.hour))::float AS spend_affected,
               COALESCE((SELECT json_agg(json_build_object('hour', a.hour, 'metric', a.metric, 'value', a.value,
-                                         'baseline', a.baseline, 'change', a.change, 'z', a.z)
+                                         'baseline', a.baseline, 'change', a.change, 'z', a.z,
+                                         'impressions', a.impressions, 'clicks', a.clicks, 'data_gap', a.data_gap)
                                         ORDER BY a.hour, a.metric)
                         FROM anomalies a
                         WHERE a.advertiser_id = e.advertiser_id AND a.report_date = e.report_date
@@ -213,8 +262,9 @@ export async function getChanges(f: Filters): Promise<Changes> {
          AND NOT EXISTS (SELECT 1 FROM explanations e
                          WHERE e.advertiser_id = a.advertiser_id AND e.report_date = a.report_date
                            AND a.hour BETWEEN e.hour AND COALESCE(e.end_hour, e.hour))`, w.params);
+    // Order by impact (review): spend affected first, then how unusual
     const strength = (e: ChangeEvent) => Math.max(0, ...e.flags.map((x) => Math.abs(x.z)));
-    events.sort((a, b) => strength(b) - strength(a));
+    events.sort((a, b) => (b.spend_affected ?? 0) - (a.spend_affected ?? 0) || strength(b) - strength(a));
     return { events, waiting: Number(n), ready: true };
   } catch {
     return { events: [], waiting: 0, ready: false };   // tables not created yet: run the pipeline

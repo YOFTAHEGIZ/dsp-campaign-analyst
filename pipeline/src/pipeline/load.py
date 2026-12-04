@@ -7,7 +7,7 @@ model.py builds the tables in data/processed/warehouse.duckdb; this script reads
 (read-only) and sends them to Neon:
 
     dim_advertiser, dim_campaign, dim_date     replaced completely
-    daily_campaign, daily_auction, hourly_pacing
+    daily_campaign, daily_auction, hourly_pacing, hourly_segments
         the days in this load are deleted, then inserted again
 
 Run on its own it loads every day. An hourly tick (tick.py) calls load(dates=...) with only the
@@ -57,6 +57,8 @@ TABLES = {
                       "floor_set_price", "paid_above_bid", "paid_below_floor"],
     "hourly_pacing": ["advertiser_id", "report_date", "hour", "bids", "impressions",
                       "clicked_impressions", "converted_impressions", "total_cost"],
+    "hourly_segments": ["advertiser_id", "report_date", "hour", "dimension", "segment", "impressions",
+                        "clicked_impressions", "total_cost"],
 }
 
 DIMENSIONS = {"dim_advertiser", "dim_campaign", "dim_date"}
@@ -89,11 +91,10 @@ def load_table(cursor, name, columns, rows, dates):
         # Delete the days we are about to insert, so a rerun never doubles
         cursor.execute(f"DELETE FROM {name} WHERE report_date = ANY(%s)", (dates,))
 
-    placeholders = ", ".join(["%s"] * len(columns))
-    cursor.executemany(
-        f"INSERT INTO {name} ({', '.join(columns)}) VALUES ({placeholders})",
-        rows,
-    )
+    # COPY sends all rows in one stream: much faster than one INSERT per row (hourly_segments is ~50k rows)
+    with cursor.copy(f"COPY {name} ({', '.join(columns)}) FROM STDIN") as copy:
+        for row in rows:
+            copy.write_row(row)
     cursor.execute(
         "INSERT INTO load_log (table_name, rows_loaded) VALUES (%s, %s)", (name, len(rows))
     )

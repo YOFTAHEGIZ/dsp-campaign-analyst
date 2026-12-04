@@ -2,6 +2,7 @@
 -- llm.py runs this file before it logs the first call. Safe to run again.
 
 -- Every LLM call: what was asked, what came back, the judge's verdict, time and provider.
+-- prompt_version: which version of the prompts produced the call (review: logging)
 -- One run_id groups the calls of one answer: generate -> judge (-> generate again -> judge).
 CREATE TABLE IF NOT EXISTS llm_calls (
     id BIGSERIAL PRIMARY KEY,
@@ -20,6 +21,7 @@ CREATE TABLE IF NOT EXISTS llm_calls (
     error TEXT                      -- filled when the call failed
 );
 
+ALTER TABLE llm_calls ADD COLUMN IF NOT EXISTS prompt_version TEXT;
 CREATE INDEX IF NOT EXISTS llm_calls_run ON llm_calls (run_id);
 CREATE INDEX IF NOT EXISTS llm_calls_created ON llm_calls (created_at);
 
@@ -43,6 +45,12 @@ CREATE TABLE IF NOT EXISTS anomalies (
     PRIMARY KEY (advertiser_id, report_date, hour, metric)
 );
 
+-- Review gaps 3 and 5: the hour's own volume, and whether it looks like missing data
+ALTER TABLE anomalies ADD COLUMN IF NOT EXISTS bids BIGINT;
+ALTER TABLE anomalies ADD COLUMN IF NOT EXISTS impressions BIGINT;
+ALTER TABLE anomalies ADD COLUMN IF NOT EXISTS clicks BIGINT;
+ALTER TABLE anomalies ADD COLUMN IF NOT EXISTS data_gap BOOLEAN NOT NULL DEFAULT false;
+
 -- One judged explanation per EVENT (step 4): neighbouring flagged hours of the same advertiser on the
 -- same day are one event (e.g. "3476 stopped at 11:00" covers 11:00-23:00), explained once.
 -- hour = first hour of the event, end_hour = last. fingerprint records which numbers were explained:
@@ -53,7 +61,7 @@ CREATE TABLE IF NOT EXISTS explanations (
     hour INTEGER NOT NULL,
     end_hour INTEGER,
     fingerprint TEXT NOT NULL,
-    status TEXT NOT NULL,               -- pass (shown) | withheld (not shown, note says why)
+    status TEXT NOT NULL,               -- pass (shown) | withheld (not shown) | data_gap (no AI: missing data?)
     headline TEXT,
     drivers JSONB,                      -- list of short strings
     confidence TEXT,                    -- high | medium | low
@@ -67,11 +75,26 @@ CREATE TABLE IF NOT EXISTS explanations (
 );
 
 ALTER TABLE explanations ADD COLUMN IF NOT EXISTS end_hour INTEGER;
+ALTER TABLE explanations ADD COLUMN IF NOT EXISTS next_step TEXT;   -- "what to check" (review: readability)
+
+-- Evaluation results (week 4): Promptfoo suites and judge agreement, shown on the Health tab.
+-- Written by scripts/save_eval_results.py and scripts/judge_agreement.py --score.
+CREATE TABLE IF NOT EXISTS eval_results (
+    id BIGSERIAL PRIMARY KEY,
+    suite TEXT NOT NULL,                -- ask | judge_rules | judge_agreement
+    run_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    passed INTEGER NOT NULL,
+    total INTEGER NOT NULL,
+    details JSONB
+);
 
 -- The AI's read-only role may read these two (they are dashboard tables), never llm_calls.
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ai_reader') THEN
         GRANT SELECT ON anomalies, explanations TO ai_reader;
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'hourly_segments') THEN
+            GRANT SELECT ON hourly_segments TO ai_reader;
+        END IF;
     END IF;
 END $$;

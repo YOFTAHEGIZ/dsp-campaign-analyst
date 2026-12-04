@@ -1,5 +1,5 @@
 """
-Find unusual hours for the "What changed" tab.
+Find unusual hours for the "What changed" tab (week 3, step 3).
 
     python pipeline/src/pipeline/anomalies.py          find, store and list the unusual hours
 
@@ -10,6 +10,9 @@ Why hourly, and why "same hour on other days":
 
 Metrics, two kinds of z-score:
     ctr       clicked impressions / impressions   proportion test:  z = (p - p0) / sqrt(p0 (1 - p0) / n)
+              only with enough clicks (ANOMALY_MIN_CLICKS, default 10) to tell
+    data gap  an hour with no bids AND no impressions, when it usually has ads, is marked data_gap:
+              probably missing logs, not a campaign event (it is not explained by AI)
     win_rate  impressions / bids                  proportion test; OFF unless ANOMALY_WIN_RATE=1 (see below)
     impressions, spend, cpm                       z = (x - mean) / sd of the same hour on other days
 
@@ -41,7 +44,8 @@ AI_SCHEMA = PROJECT_ROOT / "pipeline" / "sql" / "neon" / "ai_schema.sql"
 Z_FLAG = float(os.getenv("ANOMALY_Z", "3"))
 MIN_CHANGE = float(os.getenv("ANOMALY_MIN_CHANGE", "0.25"))   # and at least 25% away from the baseline
 MIN_BASELINE_DAYS = 3          # need at least 3 other days for a baseline
-MIN_EXPECTED_CLICKS = 5        # ctr: impressions x baseline CTR must reach this
+MIN_CLICKS = int(os.getenv("ANOMALY_MIN_CLICKS", "10"))  # ctr (review gap 5): at least this many clicks
+                               # expected in the hour, and at least this many seen when CTR goes UP
 MIN_BIDS = 1000                # win_rate: bids in the hour
 MIN_IMPRESSIONS = 200          # impressions/spend/cpm: baseline average must reach this
 # Hourly win rate is OFF by default: bids and impressions come from different log files, and around
@@ -89,16 +93,23 @@ def find(rows):
             o_imps = sum(o[1] for o in others)
             o_clicked = sum(o[2] for o in others)
 
+            # Review gap 3: no bids AND no impressions in an hour that usually has ads = possibly missing
+            # logs, not a campaign event. Flagged as a data gap; nothing is explained by AI.
+            gap = imps == 0 and bids == 0 and o_imps > 0
+
             def add(metric, value, baseline, z):
                 change = (value - baseline) / baseline if baseline else None
                 if z is not None and abs(z) >= Z_FLAG and change is not None and abs(change) >= MIN_CHANGE:
                     found.append({"advertiser_id": adv, "report_date": day, "hour": hour,
                                   "metric": metric, "value": value, "baseline": baseline,
                                   "z": round(z, 2), "change": round(change, 4), "direction": "up" if z > 0 else "down",
-                                  "baseline_days": len(others)})
+                                  "baseline_days": len(others), "bids": bids, "impressions": imps,
+                                  "clicks": clicked, "data_gap": gap})
 
-            # ctr: enough expected clicks in this hour?
-            if o_imps and imps and imps * o_clicked / o_imps >= MIN_EXPECTED_CLICKS:
+            # ctr: enough clicks to tell (expected, and seen when it goes up)?
+            expected = imps * o_clicked / o_imps if o_imps else 0
+            if (not gap and o_imps and imps and expected >= MIN_CLICKS
+                    and (clicked >= MIN_CLICKS or clicked / imps < o_clicked / o_imps)):
                 add("ctr", clicked / imps, o_clicked / o_imps,
                     proportion_z(clicked, imps, o_clicked, o_imps))
             # win rate: only where bids exist (bid data may cover only some advertisers)
@@ -134,9 +145,11 @@ def detect(quiet=False):
             with con.cursor() as cur:
                 cur.executemany(
                     """INSERT INTO anomalies (advertiser_id, report_date, hour, metric, value, baseline,
-                                              z, change, direction, baseline_days)
+                                              z, change, direction, baseline_days, bids, impressions,
+                                              clicks, data_gap)
                        VALUES (%(advertiser_id)s, %(report_date)s, %(hour)s, %(metric)s, %(value)s,
-                               %(baseline)s, %(z)s, %(change)s, %(direction)s, %(baseline_days)s)""", found)
+                               %(baseline)s, %(z)s, %(change)s, %(direction)s, %(baseline_days)s,
+                               %(bids)s, %(impressions)s, %(clicks)s, %(data_gap)s)""", found)
     if not quiet:
         days = len({r[1] for r in rows})
         hours = len({(a["advertiser_id"], a["report_date"], a["hour"]) for a in found})
@@ -146,6 +159,8 @@ def detect(quiet=False):
         for a in found:
             counts[a["metric"]] += 1
         print("  by metric: " + ", ".join(f"{m} {counts[m]}" for m in METRICS))
+        gaps = len({(a["advertiser_id"], a["report_date"], a["hour"]) for a in found if a["data_gap"]})
+        print(f"  possible data gaps (no bids and no impressions): {gaps} campaign-hour(s)")
         for a in found[:10]:
             fmt = (lambda v: f"{100 * v:.3f}%") if a["metric"] in ("ctr", "win_rate") else (lambda v: f"{v:,.1f}")
             print(f"  {a['advertiser_id']} {a['report_date']} {a['hour']:02d}:00  {a['metric']:<11} "

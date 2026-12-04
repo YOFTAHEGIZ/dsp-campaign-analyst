@@ -90,3 +90,35 @@ td.name { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .insights details { margin-top: 6px; font-size: 12.5px; color: var(--ink2); }
 .insights summary { cursor: pointer; color: var(--blue); }
 .insights pre { white-space: pre-wrap; word-break: break-word; background: #f3f3f0; border-radius: 6px; padding: 8px 10px; font-size: 11.5px; }
+
+/* What changed: possible data gaps */
+.event.gap { background: #fffaf0; border-color: #e8c98a; }
+.badge.gapbadge { border-color: #b7791f; color: #b7791f; }
+
+/* small sub-headings inside a card (e.g. one chart per exchange) */
+h3.small { font-size: 12.5px; margin: 8px 0 0; color: var(--ink2); font-weight: 600; }
+
+/* Readability (review): what to check, legend */
+.nextstep { margin: 2px 0 6px; padding: 6px 10px; background: #f1f6ff; border-left: 3px solid var(--blue); border-radius: 4px; font-size: 13.5px; }
+details.legend { margin: 4px 0 12px; font-size: 13px; color: var(--ink2); }
+details.legend summary { cursor: pointer; color: var(--blue); }
+details.legend ul { margin: 6px 0 0 18px; padding: 0; }
+.insight-legend { font-size: 12px; color: var(--muted); margin: 2px 0 6px; }
+.cannot { background: #f4f4f2; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; color: var(--ink2); }
+.cannot b { color: var(--ink); }
+
+/* Definitions tab */
+.rules { background: #f7f6f2; border-radius: 8px; padding: 10px 16px; margin-bottom: 14px; }
+.rules h2 { margin: 4px 0 6px; font-size: 16px; }
+.rules ul { margin: 0; padding-left: 18px; font-size: 13.5px; }
+.rules li { margin: 4px 0; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+.metric { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; background: #fff; }
+.metric-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.metric h3 { margin: 0; font-size: 15px; }
+.metric-value { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+.metric p { margin: 6px 0 8px; font-size: 13.5px; }
+.metric dl { margin: 0; display: grid; grid-template-columns: 80px 1fr; gap: 4px 8px; font-size: 13px; }
+.metric dt { color: var(--ink2); }
+.metric dd { margin: 0; }
+.metric code { font-size: 12px; }

@@ -1,16 +1,16 @@
 # Five things the advertiser should know
 
-*iPinYou Season 2 · five campaigns (1458, 3358, 3386, 3427, 3476) · 6–12 June 2013 · prices are scaled values per 1,000 impressions*
+*iPinYou Season 2 · five campaigns (1458, 3358, 3386, 3427, 3476) · 6–12 June 2013 · prices are scaled values per 1,000 impressions* · Yoftahe
 
-## 1. One impression in 1,398 is clicked; one bid in 4.4 wins
+## 1. One impression in 1,398 is clicked, and 4.5% of clicks convert
 
-**The number:** 53,289,330 bids → 12,237,081 impressions (win rate 23.0%) → 8,751 clicked (CTR 0.072%, 95% CI 0.070%–0.073%) → 391 post-click conversions; CPM 78.3, CPC 110
+**The number:** 12,237,081 impressions → 8,751 clicked (CTR 0.072%, 95% CI 0.070%–0.073%) → 391 post-click conversions (4.5% of clicked impressions); CPM 78.3, CPC 110. Win rate is left out: the bid log is incomplete on some days, so it is shown only on complete days on the dashboard.
 
 ![](figures/02_funnel.png)
 
 **How confident:** High (exact counts, reconciled with the dataset paper)
 
-**What it means for the advertiser:** Expected value of 1,000 impressions = 1,000 × P(click) × P(conversion | click) × value per conversion = 0.72 clicks × 4.5% × value. To hit a target CPA T, CPM must stay below 0.032 × T. This is the yardstick for every bid.
+**What it means for the advertiser:** Every 1,000 impressions bring about 0.72 clicks, and about 4.5% of those convert. So the most you can pay per 1,000 impressions is about 0.032 × your target cost per conversion. This is the yardstick for every bid.
 
 ## 2. Browser drives CTR: Safari vs Maxthon
 
@@ -30,17 +30,17 @@
 
 **How confident:** High (exact over 12,237,087 impressions)
 
-**What it means for the advertiser:** Second-price auctions hide a large overbid. Under first-price auctions the same bids would cost 3.4× as much, so bid shading toward the market price is the main saving.
+**What it means for the advertiser:** We bid far more than we need to: the second-price auction hides it, because we pay roughly the next-highest bid. If the exchanges moved to first-price auctions, these bids would cost much more, so the saving to protect is bid shading: bidding closer to the price we actually pay. Prices are dataset units, not a currency.
 
-## 4. Simpson's paradox: campaign 1458 vs 3386 flips when split by floor band
+## 4. Campaign 3386: slot format 0 loses the most clicks
 
-**The number:** pooled +9% (p = 0.0038) vs within floor bands -0% (CMH p = 0.94); 15 of 99 comparisons reverse
+**The number:** 356 fewer clicks than at the campaign's average CTR (0.056% vs 0.072%, on 2,176,840 impressions)
 
-![](figures/09_simpson.png)
+![](figures/07_dropoff_segments.png)
 
-**How confident:** Low (p = 0.94, not significant)
+**How confident:** High (z = 9.0)
 
-**What it means for the advertiser:** Pooled numbers can point budget the wrong way here. Always compare within a campaign, or adjust for the mix.
+**What it means for the advertiser:** Lower the bid or exclude this segment in a test, and move the budget to segments that click above average.
 
 ## 5. H2: Evening CTR (18-24h) is higher than daytime CTR (8-18h): supported
 
