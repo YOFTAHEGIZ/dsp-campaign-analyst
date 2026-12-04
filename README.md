@@ -82,7 +82,7 @@ Put the `bid/imp/clk/conv.*.txt.bz2` files in `data/` without unzipping them. Ne
 ## Tests
 
 ```bash
-python -m pytest -q pipeline/tests scripts/tests     # 40 tests, no database needed
+python -m pytest -q pipeline/tests scripts/tests     # no database needed; CI runs them on every push
 ```
 
 AI evaluations (Promptfoo suites, judge agreement) are in `evals/` and `scripts/`; results show on the Health tab.
